@@ -156,6 +156,14 @@ body {
 
 /* Battle screen dial pad */
 .battle-layout { display: grid; grid-template-columns: 320px 1fr; gap: 16px; align-items: start; }
+.panel-group { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+/* Make side-by-side boards smaller so both fit horizontally with the dialpad */
+.panel-group .board-wrap { --cell: 22px; --label: 16px; --gap: 3px; }
+.mobile-actions { display: none; }
+.grids-actions { margin-top: 14px; display: flex; gap: 12px; justify-content: flex-end; padding-left: 40px; flex-wrap: nowrap; }
+@media (max-width: 720px) {
+  .grids-actions { justify-content: center; flex-wrap: wrap; padding-left: 0; }
+}
 .dialpad { padding: 16px; border-radius: 12px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.06); }
 .dialpad .subtitle { margin-bottom: 8px; }
 .input-row { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
@@ -169,6 +177,7 @@ body {
 .pad-button.action { background: linear-gradient(180deg, #22d3ee, #38bdf8); color: #020617; border: 0; }
 .pad-button.warn { background: transparent; border: 1px solid rgba(255,255,255,0.2); }
 .pad-button.backspace { grid-column: span 2; }
+.bottom-actions { margin-top: 10px; }
 .history { margin-top: 12px; font-size: 13px; color: var(--muted); }
 .history-item { padding: 6px 0; border-bottom: 1px dashed rgba(255,255,255,0.08); }
 .error { color: #f87171; font-size: 13px; margin-top: 6px; }
@@ -193,13 +202,31 @@ body {
 
 /* Mobile adaptations */
 @media (max-width: 720px) {
-  #app { padding: 12px; }
-  .container { padding: 16px; }
+  #app { padding: 8px; }
+  .container { padding: 12px; }
+  .container, .dialpad, .panel { overflow-x: hidden; }
+  /* Allow vertical scroll on battle grids (opponent and player) */
+  .panel-opponent .board-wrap, .panel-opponent .cell,
+  .panel-player .board-wrap, .panel-player .cell { touch-action: pan-y; }
   .grid-wrap { grid-template-columns: 1fr; }
   .grid-2 { grid-template-columns: 1fr; }
   .grid-3 { grid-template-columns: 1fr; }
   .grid-2r { grid-template-columns: 1fr; }
   .right-stack { grid-template-columns: 1fr; }
   .battle-layout { grid-template-columns: 1fr; }
-  .pad-grid { grid-template-columns: repeat(4, 1fr); grid-auto-rows: 40px; }
+  .panel-group { grid-template-columns: 1fr; }
+  .panel-group .board-wrap { --cell: 18px; --label: 14px; --gap: 2px; }
+  .pad-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 32px; }
+  .dialpad { padding: 12px; }
+  .guess-input { padding: 8px 10px; }
+  .pad-button { height: 30px; font-size: 10px; }
+  .grids-actions { display: none; }
+
+  /* Opponent grid with mobile actions to the right */
+  .panel-opponent { padding-right: 8px; }
+  .board-and-actions { display: grid; grid-template-columns: 1fr auto; gap: 16px; align-items: start; overflow-x: hidden; }
+  .panel-opponent .board-and-actions { justify-items: stretch; }
+  .panel-opponent .mobile-actions { justify-self: end; align-items: flex-end; }
+  .mobile-actions { display: flex; flex-direction: column; gap: 12px; }
+  .mobile-actions .button { padding: 8px 10px; font-size: 12px; white-space: normal; max-width: 160px; line-height: 1.2; }
 }

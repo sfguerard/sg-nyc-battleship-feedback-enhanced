@@ -14,6 +14,7 @@
       guesses: new Set(),
     },
     rng: seededRandom(Date.now()),
+    audio: { muted: false },
   };
 
   function seededRandom(seed) {
@@ -46,13 +47,69 @@
   function installAudioPriming() {
     if (AUDIO._primed) return;
     const prime = () => {
-      try { getAudioCtx().resume(); } catch (_) {}
+      try {
+        const ctx = getAudioCtx();
+        ctx.resume().catch(() => {});
+        // Play a tiny inaudible blip to fully unlock audio on iOS
+        try {
+          const t = ctx.currentTime;
+          const osc = ctx.createOscillator();
+          const g = ctx.createGain();
+          g.gain.setValueAtTime(0.0001, t);
+          osc.connect(g).connect(ctx.destination);
+          osc.start(t);
+          osc.stop(t + 0.01);
+        } catch (_) {}
+        // If still not running on mobile after a tap, auto-mute to avoid confusion
+        try {
+          const ua = (navigator.userAgent || '').toLowerCase();
+          const onMobile = /iphone|ipad|ipod|android/.test(ua);
+          setTimeout(() => {
+            if (onMobile && ctx.state !== 'running') {
+              STATE.audio = STATE.audio || {};
+              STATE.audio.muted = true;
+              STATE.audio.mobileDisabled = true;
+              render();
+            }
+          }, 0);
+        } catch (_) {}
+      } catch (_) {}
       window.removeEventListener('pointerdown', prime, true);
       window.removeEventListener('keydown', prime, true);
       AUDIO._primed = true;
     };
     window.addEventListener('pointerdown', prime, true);
+    window.addEventListener('touchstart', prime, { passive: true, capture: true });
+    window.addEventListener('click', prime, true);
     window.addEventListener('keydown', prime, true);
+  }
+
+  function primeAudioStrong() {
+    try {
+      const ctx = getAudioCtx();
+      ctx.resume().catch(() => {});
+      // one-time blip
+      if (!AUDIO._blip) {
+        const t = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t);
+        osc.connect(g).connect(ctx.destination);
+        osc.start(t);
+        osc.stop(t + 0.005);
+        AUDIO._blip = true;
+      }
+      // If still blocked on mobile, disable sounds to avoid confusion
+      try {
+        const ua = (navigator.userAgent || '').toLowerCase();
+        const onMobile = /iphone|ipad|ipod|android/.test(ua);
+        if (onMobile && ctx.state !== 'running') {
+          STATE.audio = STATE.audio || {};
+          STATE.audio.muted = true;
+          STATE.audio.mobileDisabled = true;
+        }
+      } catch (_) {}
+    } catch (_) {}
   }
 
   function renderTurnLog() {
@@ -140,12 +197,14 @@
       ]),
       el('div', { class: 'hr' }),
       el('div', { class: 'actions' }, [
-        el('button', { class: 'button', onclick: () => startGame() }, 'Begin Play, Place your Vehicles!'),
-        el('button', { class: 'button secondary', onclick: () => showCredits() }, 'About This Game')
+        el('button', { class: 'button', onpointerdown: (e) => { try { e.preventDefault(); } catch(_){} primeAudioStrong(); startGame(); } }, 'Begin Play, Place your Vehicles!'),
+        el('button', { class: 'button secondary', onpointerdown: (e) => { try { e.preventDefault(); } catch(_){} primeAudioStrong(); showCredits(); } }, 'About This Game')
       ])
     ]);
 
     app.appendChild(root);
+    // Ensure mobile audio is primed as early as possible
+    installAudioPriming();
   }
 
   function startGame() {
@@ -189,8 +248,8 @@
       el('p', { class: 'subtitle' }, "For further information about her qualifications and interest in the role, she may be contacted at the email/phone number previously provided."),
       el('div', { class: 'hr' }),
       el('div', { class: 'actions' }, [
-        el('button', { class: 'button secondary', onclick: () => setScreen('intro') }, 'Back'),
-        el('button', { class: 'button secondary', onclick: () => window.close() }, 'Exit')
+        el('button', { class: 'button secondary', onpointerdown: (e) => { try { e.preventDefault(); } catch(_){} primeAudioStrong(); setScreen('intro'); } }, 'Back'),
+        el('button', { class: 'button secondary', onpointerdown: (e) => { try { e.preventDefault(); } catch(_){} primeAudioStrong(); window.close(); } }, 'Exit')
       ])
     ]);
     app.appendChild(root);
@@ -313,6 +372,8 @@
           } else {
             STATE.ui.rotation = 0;
           }
+          // selecting from the list should clear any previously touched placed ship
+          STATE.ui.lastTouchedKey = null;
           render();
         } }, [
           el('span', { class: 'vehicle-icon' }, iconForKey(v.key)),
@@ -356,11 +417,11 @@
       el('div', { class: 'small', style: { display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' } }, [
         'Once all vehicles have been placed, you will be able to select to move forward with play!',
         ...(STATE.player.placements.length === fleet.length
-          ? [el('button', { class: 'button', onclick: () => setScreen('battle') }, 'Vehicles Placed - Ready to Play?')]
+          ? [el('button', { class: 'button', onpointerdown: (e) => { try { e.preventDefault(); } catch(_){} primeAudioStrong(); setScreen('battle'); } }, 'Vehicles Placed - Ready to Play?')]
           : []),
         el('div', { class: 'actions' }, [
-          el('button', { class: 'button secondary', onclick: () => setScreen('intro') }, 'Back'),
-          el('button', { class: 'button secondary', onclick: () => window.close() }, 'Exit')
+          el('button', { class: 'button secondary', onpointerdown: (e) => { try { e.preventDefault(); } catch(_){} primeAudioStrong(); setScreen('intro'); } }, 'Back'),
+          el('button', { class: 'button secondary', onpointerdown: (e) => { try { e.preventDefault(); } catch(_){} primeAudioStrong(); window.close(); } }, 'Exit')
         ])
       ]),
     ]);
@@ -392,38 +453,78 @@
       if (!placedKeys.has(candidate.key)) { nextKey = candidate.key; break; }
     }
     STATE.ui.selectedKey = nextKey;
-    // Default next placement to horizontal
+    // Default next placement to horizontal and clear last touched so rotate applies to pre-placement
     STATE.ui.rotation = 0;
+    STATE.ui.lastTouchedKey = null;
     render();
   }
 
   function onCellPointerDown(r, c, kv, e) {
-    try { if (e) e.preventDefault(); } catch (_) {}
-    const placingKey = STATE.ui?.selectedKey;
+    // Do not prevent default here so the page can scroll vertically on touch
+    const startX = e && e.clientX;
+    const startY = e && e.clientY;
+    const threshold = 6; // px before we consider it a drag
+    let moved = false;
+    let dragging = false;
+
     if (kv && kv !== '.') {
-      // If user is currently placing a different vehicle, do not switch selection
-      if (placingKey && placingKey !== kv) return;
-      // Otherwise, select this placed vehicle for move/rotate
-      STATE.ui.selectedKey = kv;
+      // Mark last touched for rotate convenience. Do NOT change selectedKey here.
+      STATE.ui.lastTouchedKey = kv;
       const placement = STATE.player.placements.find(p => p.key === kv);
       if (placement) {
         const sameRow = placement.cells.every(pt => pt.r === placement.cells[0].r);
-        STATE.ui.rotation = sameRow ? 0 : 90;
+        // Keep STATE.ui.rotation reflecting this ship's orientation only if it is the selected one.
+        if (STATE.ui.selectedKey === kv) STATE.ui.rotation = sameRow ? 0 : 90;
       }
-      startDrag(r, c, kv, e);
+      // Install temporary listeners to detect drag vs tap
+      const move = (ev) => {
+        const x = ev.clientX;
+        const y = ev.clientY;
+        if (x == null || y == null || startX == null || startY == null) return;
+        const dx = Math.abs(x - startX);
+        const dy = Math.abs(y - startY);
+        if (!moved && (dx > threshold || dy > threshold)) moved = true;
+        if (moved && !dragging) {
+          dragging = true;
+          // Begin drag now and set this as selected
+          STATE.ui.selectedKey = kv;
+          try { ev.preventDefault(); } catch (_) {}
+          startDrag(r, c, kv, ev);
+        }
+        // Only block default while dragging to allow scroll otherwise
+        if (dragging) { try { ev.preventDefault(); } catch (_) {} }
+      };
+      const end = () => {
+        try { document.removeEventListener('pointermove', move, { passive: false }); } catch (_) {}
+      };
+      document.addEventListener('pointermove', move, { passive: false });
+      document.addEventListener('pointerup', end, { once: true });
+      document.addEventListener('pointercancel', end, { once: true });
+      // If user just taps (no movement), rotate will target lastTouchedKey; no drag starts.
     } else {
       tryPlaceAt(r, c);
     }
   }
 
   function onRotateClick() {
-    const key = STATE.ui?.selectedKey;
+    // Priority:
+    // 1) If a last-touched vehicle is placed, rotate that (most recent tap wins).
+    // 2) Else if a selected vehicle is placed, rotate that.
+    // 3) Else toggle pre-placement orientation.
+    const sel = STATE.ui?.selectedKey;
+    const last = STATE.ui?.lastTouchedKey;
+    const lastPlacement = last && STATE.player.placements.find(p => p.key === last);
+    const selPlacement = sel && STATE.player.placements.find(p => p.key === sel);
+
+    let key = null;
+    let placement = null;
+    if (lastPlacement) { key = last; placement = lastPlacement; }
+    else if (selPlacement) { key = sel; placement = selPlacement; }
     if (!key) { STATE.ui.rotation = STATE.ui.rotation === 0 ? 90 : 0; render(); return; }
+
     const fleet = defaultFleet();
     const byKey = Object.fromEntries(fleet.map(f => [f.key, f]));
     const ship = byKey[key];
-    const placement = STATE.player.placements.find(p => p.key === key);
-    if (!placement) { STATE.ui.rotation = STATE.ui.rotation === 0 ? 90 : 0; render(); return; }
     const currentSameRow = placement.cells.every(pt => pt.r === placement.cells[0].r);
     const newHoriz = !currentSameRow; // toggle orientation
     // Temporarily clear current ship to test fits
@@ -463,13 +564,13 @@
         const newCells = [];
         for (let i = 0; i < ship.size; i++) newCells.push({ r: best.r, c: best.c + i });
         placement.cells = newCells;
-        STATE.ui.rotation = 0;
+        if (STATE.ui.selectedKey === key) STATE.ui.rotation = 0; // do not affect pre-placement if rotating a different placed ship
       } else {
         placeShip(STATE.player.board, best.r, best.c, ship.size, false, key);
         const newCells = [];
         for (let i = 0; i < ship.size; i++) newCells.push({ r: best.r + i, c: best.c });
         placement.cells = newCells;
-        STATE.ui.rotation = 90;
+        if (STATE.ui.selectedKey === key) STATE.ui.rotation = 90; // only mirror if selected ship
       }
     } else {
       // restore original
@@ -607,6 +708,7 @@ render();
     if (next) {
       STATE.ui.selectedKey = next.key;
       STATE.ui.rotation = 0;
+      STATE.ui.lastTouchedKey = null;
     } else {
       STATE.ui.selectedKey = null;
     }
@@ -693,10 +795,17 @@ render();
 
     const dialPad = el('div', { class: 'dialpad' }, [
       el('div', { class: 'screen-title' }, 'Let the Battle Begin!'),
-      el('div', { class: 'subtitle small' }, 'Enter Coordinate Guesses'),
+      el('div', { class: 'subtitle small' }, 'Enter Coordinate Guesses by:'),
+      el('ul', { class: 'list small' }, [
+        el('li', {}, 'Clicking a space directly on the opponent\'s grid'),
+        el('li', {}, 'Clicking the dialpad buttons'),
+        el('li', {}, 'Typing the coordinates and pressing Enter')
+      ]),
+      el('div', { class: 'small', style: { marginTop: '14px', marginBottom: '12px' } }, 'Note: You can make your next guess after the AI completes its turn.'),
       el('div', { class: 'input-row' }, [
-        el('div', { class: 'small', style: { flex: '1' } }, [ 'Time: ', el('span', { class: 'timer' }, formatTime(STATE.battle.elapsed)) ]),
-        el('button', { class: 'button secondary', onclick: () => window.close() }, 'Exit')
+        el('div', { class: 'small', style: { flex: '1' } }, [ 'Time: ', el('span', { class: 'timer' }, formatTime(STATE.battle.elapsed)), STATE.battle.aiPending ? el('span', { style: { marginLeft: '10px', color: '#9ca3af', fontStyle: 'italic' } }, 'AI is thinking…') : '' ]),
+        (STATE.audio && STATE.audio.mobileDisabled) ? '' : el('button', { class: 'button secondary', onclick: () => { primeAudioStrong(); STATE.audio = STATE.audio || {}; STATE.audio.muted = !STATE.audio.muted; render(); } }, STATE.audio?.muted ? '🔇 Mute' : '🔊 Sound'),
+        // Exit button removed from here per request; only shown below near Restart
       ]),
       el('div', { class: 'input-row' }, [ inputEl ]),
       el('div', { class: 'error', id: 'guess-error' }, STATE.battle.error || ''),
@@ -705,28 +814,41 @@ render();
     ]);
 
     const opponentGrid = renderOpponentGrid();
+    const yourGrid = renderPlayerGridReadOnly();
+    const gridsColumn = el('div', { class: 'panel-group' }, [
+      opponentGrid,
+      yourGrid,
+      el('div', { class: 'actions grids-actions' }, [
+        el('button', { class: 'button secondary', onclick: () => restartGameToPlacement() }, 'Restart with New Placements?'),
+        el('button', { class: 'button secondary', onclick: () => window.close() }, 'Exit')
+      ])
+    ]);
     const layout = el('div', { class: 'battle-layout' }, [
       dialPad,
-      opponentGrid
+      gridsColumn
     ]);
 
     const resultBanner = STATE.battle.over ? renderBattleResult() : '';
     const root = el('div', { class: 'container' }, [
       layout,
-      resultBanner,
-      el('div', { class: 'hr' }),
-      el('div', { class: 'actions' }, [
-        el('button', { class: 'button secondary', onclick: () => restartGameToPlacement() }, 'Restart with New Placements?'),
-        el('button', { class: 'button secondary', onclick: () => window.close() }, 'Exit')
-      ])
+      resultBanner
     ]);
     app.appendChild(root);
     if (STATE.battle.over) {
       app.appendChild(renderBattleOverlay());
       window.scrollTo(0, 0);
     }
-    // Autofocus the input on first render of battle screen
-    setTimeout(() => { try { inputEl.focus(); } catch (_) {} }, 0);
+    // On mobile, keep the view at the top on first render only (avoid jump while scrolling)
+    const isMobileNarrow = (typeof window !== 'undefined') && (window.matchMedia && window.matchMedia('(max-width: 720px)').matches);
+    if (isMobileNarrow) {
+      if (!STATE.battle._mobileScrolledTopOnce) {
+        try { window.scrollTo({ top: 0, behavior: 'instant' in window ? 'instant' : 'auto' }); } catch (_) { try { window.scrollTo(0, 0); } catch (_) {} }
+        STATE.battle._mobileScrolledTopOnce = true;
+      }
+    } else {
+      // Autofocus the input on desktop for faster keyboard entry
+      setTimeout(() => { try { inputEl.focus(); } catch (_) {} }, 0);
+    }
     installBattleKeyHandler();
     installAudioPriming();
   }
@@ -744,6 +866,8 @@ render();
   }
 
   function onPadPress(token) {
+    // Ensure audio is unlocked on mobile during user gesture
+    primeAudioStrong();
     const curr = (STATE.battle.input || '').toUpperCase();
     const candidate = curr + (token === '10' ? '10' : token);
     const norm = normalizeBattleInput(candidate);
@@ -783,6 +907,9 @@ render();
   }
 
   function onSubmitGuess() {
+    if (STATE.battle?.aiPending) return; // prevent input during AI delay
+    // Attempt to ensure audio is primed right before playing sounds
+    primeAudioStrong();
     const v = (STATE.battle.input || '').toUpperCase();
     if (!/^([A-J])(10|[1-9])$/.test(v)) {
       STATE.battle.error = 'A letter must be entered before the number in order to submit a guess.';
@@ -794,11 +921,15 @@ render();
       alert('You already guessed ' + v + '. Try a different coordinate.');
       return;
     }
+    // Cannon sound on submission
+    try { if (!STATE.audio?.muted) playCannon(); } catch (_) {}
     STATE.player.guesses.add(v);
     STATE.battle.history.push(v);
     // Determine hit or miss on AI board
     const { r, c } = coordToRC(v);
     const hit = STATE.ai.board[r][c] && STATE.ai.board[r][c] !== '.';
+    // Hit or miss feedback sound
+    try { if (!STATE.audio?.muted) { if (hit) playHit(); else playMiss(); } } catch (_) {}
     if (hit) STATE.battle.correct.push(v); else STATE.battle.incorrect.push(v);
     // Log player's turn
     STATE.battle.turns.push({ who: 'You', coord: v, hit });
@@ -807,16 +938,24 @@ render();
       endBattle('user');
       return;
     }
-    // AI takes a turn
-    const aiTurn = aiTakeTurn();
-    if (aiTurn) STATE.battle.turns.push({ who: 'AI', coord: aiTurn.coord, hit: aiTurn.hit });
-    if (isAllSunk(STATE.player.board, STATE.ai.guesses)) {
-      endBattle('ai');
-      return;
-    }
-    STATE.battle.input = '';
-    STATE.battle.error = '';
+    // AI takes a turn after a short delay to improve feel
+    STATE.battle.aiPending = true;
     render();
+    const isMobileNarrow = (typeof window !== 'undefined') && (window.matchMedia && window.matchMedia('(max-width: 720px)').matches);
+    const delayMs = isMobileNarrow ? 800 : 1200;
+    setTimeout(() => {
+      const aiTurn = aiTakeTurn();
+      if (aiTurn) STATE.battle.turns.push({ who: 'AI', coord: aiTurn.coord, hit: aiTurn.hit });
+      if (isAllSunk(STATE.player.board, STATE.ai.guesses)) {
+        STATE.battle.aiPending = false;
+        endBattle('ai');
+        return;
+      }
+      STATE.battle.input = '';
+      STATE.battle.error = '';
+      STATE.battle.aiPending = false;
+      render();
+    }, delayMs);
   }
 
   function renderBattleResult() {
@@ -970,6 +1109,7 @@ render();
   }
   // Simple tone helper
   function tone(freq, dur, when = 0, type = 'sine', gain = 0.08) {
+    if (STATE.audio && STATE.audio.mobileDisabled) return;
     const ctx = getAudioCtx();
     const t0 = ctx.currentTime + when;
     const osc = ctx.createOscillator();
@@ -981,6 +1121,21 @@ render();
     osc.connect(g).connect(ctx.destination);
     osc.start(t0);
     osc.stop(t0 + dur + 0.02);
+  }
+  function playCannon() {
+    // Short percussive thump + click
+    tone(120, 0.08, 0.00, 'sawtooth', 0.09);
+    tone(60, 0.06, 0.00, 'sine', 0.06);
+  }
+  function playHit() {
+    // Affirmative quick up-chirp
+    tone(660, 0.06, 0.00, 'triangle', 0.08);
+    tone(880, 0.08, 0.06, 'triangle', 0.08);
+  }
+  function playMiss() {
+    // Short buzzer-like descending tones
+    tone(300, 0.06, 0.00, 'square', 0.07);
+    tone(240, 0.06, 0.06, 'square', 0.06);
   }
   function playHappyJingle() {
     // Upward triad arpeggio + resolve, short and pleasant
@@ -1003,8 +1158,8 @@ render();
 
   function renderOpponentGrid() {
     const n = STATE.config.size;
-    const boardWrap = el('div', { class: 'panel' }, [
-      el('div', { class: 'screen-title' }, 'Opponent Grid'),
+    const boardWrap = el('div', { class: 'panel panel-opponent' }, [
+      el('div', { class: 'screen-title' }, "Opponent's Grid (Your Guesses)"),
       (() => {
         const wrap = el('div', { class: 'board-wrap' });
         wrap.appendChild(el('div', { class: 'label corner' }, ''));
@@ -1026,15 +1181,67 @@ render();
               cls += ' ai-ship';
               content = el('span', { class: 'cell-icon' }, iconForKey(STATE.ai.board[r][c]));
             }
+            const cell = el('div', { class: cls, onpointerdown: (e) => onCellGuess(coord, e) }, content);
+            wrap.appendChild(cell);
+          }
+        }
+        // For mobile: place actions to the right of the opponent grid
+        const box = el('div', { class: 'board-and-actions' }, [
+          wrap,
+          el('div', { class: 'actions mobile-actions' }, [
+            el('button', { class: 'button secondary', onclick: () => restartGameToPlacement() }, 'Restart with New Placements?'),
+            el('button', { class: 'button secondary', onclick: () => window.close() }, 'Exit')
+          ])
+        ]);
+        return box;
+      })(),
+      // Turn log removed in this enhanced view
+    ]);
+    return boardWrap;
+  }
+
+  function renderPlayerGridReadOnly() {
+    const n = STATE.config.size;
+    const panel = el('div', { class: 'panel panel-player' }, [
+      el('div', { class: 'screen-title' }, "Your Grid (AI Opponent's Guesses)"),
+      (() => {
+        const wrap = el('div', { class: 'board-wrap' });
+        wrap.appendChild(el('div', { class: 'label corner' }, ''));
+        const colLabels = 'ABCDEFGHIJ'.split('');
+        for (let c = 0; c < n; c++) wrap.appendChild(el('div', { class: 'label' }, colLabels[c]));
+        for (let r = 0; r < n; r++) {
+          wrap.appendChild(el('div', { class: 'label' }, String(r + 1)));
+          for (let c = 0; c < n; c++) {
+            const coord = colLabels[c] + String(r + 1);
+            const aiGuessed = STATE.ai.guesses && STATE.ai.guesses.has(coord);
+            let cls = 'cell';
+            if (aiGuessed) {
+              const hit = STATE.player.board && STATE.player.board[r] && STATE.player.board[r][c] && STATE.player.board[r][c] !== '.';
+              cls += hit ? ' hit' : ' miss';
+            }
+            // Optionally show player's ships subtly
+            let content = '';
+            if (STATE.battle.reveal && STATE.player.board[r][c] && STATE.player.board[r][c] !== '.') {
+              content = el('span', { class: 'cell-icon' }, iconForKey(STATE.player.board[r][c]));
+            }
             const cell = el('div', { class: cls }, content);
             wrap.appendChild(cell);
           }
         }
         return wrap;
-      })(),
-      renderTurnLog()
+      })()
     ]);
-    return boardWrap;
+    return panel;
+  }
+
+  function onCellGuess(coord, e) {
+    // Allow clicking grid spaces to submit a guess; don't prevent default so touch scroll works
+    primeAudioStrong();
+    if (STATE.battle && !STATE.battle.over && !STATE.battle.aiPending) {
+      if (STATE.player.guesses && STATE.player.guesses.has(coord)) return;
+      STATE.battle.input = coord;
+      onSubmitGuess();
+    }
   }
 
   function coordToRC(v) {
